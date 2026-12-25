@@ -7,6 +7,12 @@ import type {
   PublicCatalogBook,
   PublicVolumeManifest,
 } from "../data/types";
+import {
+  buildGithubBookMetadataUrl,
+  buildGithubManifestUrl,
+  normalizeGithubManifest,
+  normalizeGithubMetadata,
+} from "../lib/github-assets";
 import { useRemoteCatalog } from "./useRemoteCatalog";
 import { useNetworkStatus } from "./useNetworkStatus";
 import { loadJsonEntry, saveJsonEntry } from "../lib/library-data-cache";
@@ -20,16 +26,46 @@ function getManifestCacheKey(bookId: string, languageId: string, volumeId: strin
 }
 
 async function fetchJson<T>(url: string) {
-  const response = await fetch(url, {
-    headers: {
-      "Cache-Control": "no-cache",
-    },
-  });
-  if (!response.ok) {
-    throw new Error(`request-failed:${response.status}`);
-  }
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8_000);
 
-  return (await response.json()) as T;
+  try {
+    const response = await fetch(url, {
+      headers: {
+        "Cache-Control": "no-cache",
+      },
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      throw new Error(`request-failed:${response.status}`);
+    }
+
+    return (await response.json()) as T;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function fetchJsonWithGithubFallback<T>(
+  primaryUrl: string,
+  githubUrl: string,
+  normalizeGithub: (value: T) => T,
+) {
+  try {
+    return {
+      data: await fetchJson<T>(primaryUrl),
+      source: "appwrite" as const,
+    };
+  } catch (primaryError) {
+    if (!githubUrl || githubUrl === primaryUrl) {
+      throw primaryError;
+    }
+
+    return {
+      data: normalizeGithub(await fetchJson<T>(githubUrl)),
+      source: "github" as const,
+    };
+  }
 }
 
 function withCacheBust(url: string, cacheKey: string) {
@@ -184,7 +220,15 @@ export function useRemoteBookData(
       try {
         setIsMetadataLoading(true);
         const metadataUrl = withCacheBust(catalogBook.metadataUrl, catalogVersion);
-        const nextMetadata = await fetchJson<PublicBookMetadata>(metadataUrl);
+        const nextMetadataResult = await fetchJsonWithGithubFallback(
+          metadataUrl,
+          withCacheBust(buildGithubBookMetadataUrl(catalogBook.id), catalogVersion),
+          normalizeGithubMetadata,
+        );
+        // Covers are public static assets. Keep them on GitHub even when the
+        // catalog JSON itself was served by Appwrite, so a dead Appwrite
+        // bucket cannot leave the book screen with a broken cover.
+        const nextMetadata = normalizeGithubMetadata(nextMetadataResult.data);
         if (!isMounted) {
           return;
         }
@@ -244,7 +288,22 @@ export function useRemoteBookData(
           selectedVolume.manifestUrl,
           catalog?.version ?? catalog?.generatedAt ?? `${metadata?.id ?? bookId ?? "book"}-${metadata?.defaultLanguageId ?? "language"}`,
         );
-        const nextManifest = await fetchJson<PublicVolumeManifest>(manifestUrl);
+        const nextManifestResult = await fetchJsonWithGithubFallback(
+          manifestUrl,
+          withCacheBust(
+            buildGithubManifestUrl(
+              bookId ?? selectedVolume.id,
+              selectedLanguage?.id ?? languageId ?? "language",
+              selectedVolume.id,
+            ),
+            catalog?.version ?? catalog?.generatedAt ?? "manifest",
+          ),
+          normalizeGithubManifest,
+        );
+        // Page URLs are also normalized to the GitHub asset repository. This
+        // gives the reader a working image source if Appwrite fails after the
+        // metadata request has already succeeded.
+        const nextManifest = normalizeGithubManifest(nextManifestResult.data);
         if (!isMounted) {
           return;
         }

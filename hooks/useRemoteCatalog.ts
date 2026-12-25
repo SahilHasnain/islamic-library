@@ -1,45 +1,59 @@
 import { useEffect, useState } from "react";
 
 import type { PublicCatalog } from "../data/types";
+import {
+  normalizeCatalogCovers,
+  normalizeGithubCatalog,
+} from "../lib/github-assets";
 import { loadJsonEntry, saveJsonEntry } from "../lib/library-data-cache";
 import { useNetworkStatus } from "./useNetworkStatus";
 
-const DEFAULT_ENDPOINT = "https://sgp.cloud.appwrite.io/v1";
-const DEFAULT_BUCKET_ID = "public_assets";
-const DEFAULT_CATALOG_FILE_ID = "catalog";
+const APPWRITE_CATALOG_URL =
+  "https://sgp.cloud.appwrite.io/v1/storage/buckets/public_assets/files/catalog/view?project=69a129d40030295223ed";
+const GITHUB_CATALOG_URL =
+  "https://raw.githubusercontent.com/sahilhasnain/islamic-library-assets/main/catalog.json";
 const CATALOG_CACHE_KEY = "catalog";
 
-function buildCatalogUrl(): string {
-  const override = process.env.EXPO_PUBLIC_LIBRARY_CATALOG_URL;
-  if (override) {
-    return override;
+function getCatalogUrls() {
+  const appwriteUrl = APPWRITE_CATALOG_URL;
+  const githubUrl = GITHUB_CATALOG_URL;
+
+  return {
+    appwriteUrl,
+    githubUrl: githubUrl === appwriteUrl ? "" : githubUrl,
+  };
+}
+
+async function fetchCatalog(url: string) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8_000);
+
+  try {
+    const response = await fetch(url, {
+      headers: {
+        Accept: "application/json",
+        "Cache-Control": "no-cache",
+      },
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      throw new Error(`catalog-request-failed:${response.status}`);
+    }
+
+    return (await response.json()) as PublicCatalog;
+  } finally {
+    clearTimeout(timeout);
   }
-
-  const endpoint = (
-    process.env.EXPO_PUBLIC_APPWRITE_ENDPOINT || DEFAULT_ENDPOINT
-  )
-    .trim()
-    .replace(/\/+$/, "");
-  const projectId =
-    process.env.EXPO_PUBLIC_APPWRITE_PROJECT_ID || "69a129d40030295223ed";
-  const bucketId =
-    process.env.EXPO_PUBLIC_APPWRITE_PUBLIC_BUCKET_ID || DEFAULT_BUCKET_ID;
-  const fileId =
-    process.env.EXPO_PUBLIC_APPWRITE_CATALOG_FILE_ID || DEFAULT_CATALOG_FILE_ID;
-
-  const projectQuery = projectId
-    ? `?project=${encodeURIComponent(projectId)}`
-    : "";
-  return `${endpoint}/storage/buckets/${bucketId}/files/${fileId}/view${projectQuery}`;
 }
 
 export function useRemoteCatalog() {
-  const catalogUrl = buildCatalogUrl();
+  const { appwriteUrl, githubUrl } = getCatalogUrls();
+  const catalogUrl = appwriteUrl || githubUrl;
   const { reconnectEpoch } = useNetworkStatus();
   const [catalog, setCatalog] = useState<PublicCatalog | null>(null);
   const [isLoading, setIsLoading] = useState(Boolean(catalogUrl));
   const [error, setError] = useState<string | null>(null);
-  const [source, setSource] = useState<"remote" | "fallback">("fallback");
+  const [source, setSource] = useState<"appwrite" | "github" | "cache">("cache");
 
   useEffect(() => {
     let isMounted = true;
@@ -49,7 +63,7 @@ export function useRemoteCatalog() {
         if (isMounted) {
           setCatalog(null);
           setIsLoading(false);
-          setSource("fallback");
+          setSource("cache");
         }
         return;
       }
@@ -58,36 +72,40 @@ export function useRemoteCatalog() {
       // without waiting on the network.
       const cachedEntry = await loadJsonEntry<PublicCatalog>(CATALOG_CACHE_KEY);
       if (isMounted && cachedEntry) {
-        setCatalog(cachedEntry.data);
-        setSource("fallback");
+        setCatalog(normalizeCatalogCovers(cachedEntry.data));
+        setSource("cache");
         setError(null);
         setIsLoading(false);
       }
 
       try {
-        const response = await fetch(catalogUrl, {
-          headers: {
-            Accept: "application/json",
-            "Cache-Control": "no-cache",
-          },
-        });
-        if (!response.ok) {
-          throw new Error(`catalog-request-failed:${response.status}`);
+        let payload: PublicCatalog;
+        let nextSource: "appwrite" | "github";
+
+        try {
+          payload = await fetchCatalog(appwriteUrl);
+          nextSource = "appwrite";
+        } catch (appwriteError) {
+          if (!githubUrl) {
+            throw appwriteError;
+          }
+
+          payload = normalizeGithubCatalog(await fetchCatalog(githubUrl));
+          nextSource = "github";
         }
 
-        const payload = (await response.json()) as PublicCatalog;
         if (!isMounted) {
           return;
         }
 
-        setCatalog(payload);
-        setSource("remote");
+        setCatalog(normalizeCatalogCovers(payload));
+        setSource(nextSource);
         setError(null);
         setIsLoading(false);
         void saveJsonEntry(
           CATALOG_CACHE_KEY,
           payload.version ?? payload.generatedAt ?? "catalog",
-          payload,
+          normalizeCatalogCovers(payload),
         );
       } catch (loadError) {
         if (!isMounted) {
@@ -119,7 +137,7 @@ export function useRemoteCatalog() {
     catalogUrl,
     error,
     hasRemoteCatalog: Boolean(catalog?.books?.length),
-    isConfigured: Boolean(catalogUrl),
+    isConfigured: Boolean(appwriteUrl || githubUrl),
     isLoading,
     source,
   };

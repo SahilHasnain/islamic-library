@@ -38,7 +38,8 @@
     "appwrite:project-catalog:dry": "node ./scripts/project-catalog-from-appwrite.mjs",
     "appwrite:webp": "python ./scripts/migrate-images-to-webp.py",
     "appwrite:webp:dry": "python ./scripts/migrate-images-to-webp.py --dry-run",
-    "appwrite:webp:restore": "python ./scripts/restore-missing-webp.py"
+    "appwrite:webp:restore": "python ./scripts/restore-missing-webp.py",
+    "appwrite:webp:resume": "python ./scripts/resume-webp-migration.py"
   },
   "dependencies": {
     "@expo/vector-icons": "^15.0.3",

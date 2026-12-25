@@ -48,6 +48,26 @@ npm run appwrite:webp:restore -- --book achhi-betiyan --dry-run
   `books/<slug>/<language>/<volume>/page-NNN.png` tree.
 - Every restored volume is verified by fetching its first, middle and last page.
 
+### Resuming an interrupted migration
+
+`resume-webp-migration.py` checks the catalog, converts only books that still have PNG
+volumes, and exits. It holds `webp-migration.lock` so overlapping runs are impossible,
+and with `--unregister-task` it removes the scheduled task that invokes it once the
+catalog is fully WebP.
+
+```bash
+npm run appwrite:webp:resume
+```
+
+On Windows the migration is kept alive across shell/session restarts with a scheduled
+task named `IslamicLibraryWebpResume` that runs the helper every 15 minutes:
+
+```powershell
+schtasks /Query /TN IslamicLibraryWebpResume
+schtasks /Delete /TN IslamicLibraryWebpResume /F
+```
+
+
 
 ## Add Missing Attributes
 

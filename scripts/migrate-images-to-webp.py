@@ -484,6 +484,21 @@ def migrate_book(
     return book_entry, old_ids
 
 
+def fetch_catalog(wait_minutes: int = 10) -> dict:
+    """Fetch the catalog, waiting out short network/DNS outages at start-up."""
+    deadline = time.time() + wait_minutes * 60
+    while True:
+        try:
+            return get_json(
+                f"{ENDPOINT}/storage/buckets/{BUCKET_ID}/files/{CATALOG_FILE_ID}/download"
+            )
+        except Exception as error:
+            if time.time() >= deadline:
+                raise
+            print(f"catalog unavailable ({error}); retrying in 30s", flush=True)
+            time.sleep(30)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dry-run", action="store_true", help="convert in memory only, write nothing")
@@ -505,7 +520,7 @@ def main() -> int:
     if args.delete_png:
         print("DELETE PNG - original PNGs are removed after their WebP replacement is published.")
 
-    catalog = get_json(f"{ENDPOINT}/storage/buckets/{BUCKET_ID}/files/{CATALOG_FILE_ID}/download")
+    catalog = fetch_catalog()
     books = catalog.get("books") or []
     selected = [book for book in books if not args.book or book.get("id") in args.book]
     if args.limit:
@@ -515,44 +530,61 @@ def main() -> int:
 
     stats = Stats()
     updated_books: dict[str, dict] = {}
-    failures: list[tuple[str, str]] = []
-    for index, book in enumerate(selected, start=1):
-        print(f"[{index}/{len(selected)}] {book.get('id')}", flush=True)
-        try:
-            updated_book, old_ids = migrate_book(
-                book, quality, args.dry_run, args.delete_png, args.force, stats, args.concurrency
-            )
-        except Exception as error:  # keep the batch moving; re-runs resume this book
-            print(f"  FAILED {book.get('id')}: {error}", flush=True)
-            failures.append((book.get("id", "?"), str(error)))
-            continue
+
+    def process(book: dict) -> None:
+        updated_book, old_ids = migrate_book(
+            book, quality, args.dry_run, args.delete_png, args.force, stats, args.concurrency
+        )
         updated_books[book["id"]] = updated_book
 
-        if not args.dry_run:
-            catalog["books"] = [
-                updated_books.get(entry["id"], entry) for entry in catalog.get("books", [])
-            ]
-            upload_json(CATALOG_FILE_ID, catalog, "catalog.json")
+        if args.dry_run:
+            return
 
-            # Only drop the originals after every JSON file points at the WebP copies.
-            pending = [
-                old_id
-                for old_id in dict.fromkeys(old_ids)
-                if old_id != file_id_for(f"{book.get('id')}:cover:cover.webp")
-            ]
-            if pending:
-                print(f"  deleting {len(pending)} old PNG files", flush=True)
-            for deleted, old_id in enumerate(pending, start=1):
-                delete_file(old_id)
-                if deleted % 200 == 0:
-                    print(f"    deleted {deleted}/{len(pending)}", flush=True)
+        catalog["books"] = [
+            updated_books.get(entry["id"], entry) for entry in catalog.get("books", [])
+        ]
+        upload_json(CATALOG_FILE_ID, catalog, "catalog.json")
+
+        # Only drop the originals after every JSON file points at the WebP copies.
+        pending = [
+            old_id
+            for old_id in dict.fromkeys(old_ids)
+            if old_id != file_id_for(f"{book.get('id')}:cover:cover.webp")
+        ]
+        if pending:
+            print(f"  deleting {len(pending)} old PNG files", flush=True)
+        for deleted, old_id in enumerate(pending, start=1):
+            delete_file(old_id)
+            if deleted % 200 == 0:
+                print(f"    deleted {deleted}/{len(pending)}", flush=True)
+
+    remaining = list(selected)
+    failures: list[tuple[dict, str]] = []
+    for attempt in (1, 2):
+        if attempt == 2:
+            if not failures:
+                break
+            # A dropped connection or DNS blip can fail a whole stretch of books;
+            # a second pass after a pause usually clears them.
+            remaining = [book for book, _ in failures]
+            print(f"\n{len(remaining)} book(s) failed; retrying in 60s\n", flush=True)
+            time.sleep(60)
+            failures = []
+
+        for index, book in enumerate(remaining, start=1):
+            print(f"[{index}/{len(remaining)}] {book.get('id')}", flush=True)
+            try:
+                process(book)
+            except Exception as error:  # keep the batch moving; re-runs resume this book
+                print(f"  FAILED {book.get('id')}: {error}", flush=True)
+                failures.append((book, str(error)))
 
     print("\nDone.")
     print(f"  {stats.summary()}")
     if failures:
         print(f"\n{len(failures)} book(s) failed; re-run to resume:")
-        for slug, message in failures:
-            print(f"  {slug}: {message}")
+        for book, message in failures:
+            print(f"  {book.get('id', '?')}: {message}")
         return 1
     return 0
 

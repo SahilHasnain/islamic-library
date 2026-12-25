@@ -2,7 +2,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
 import { Link, useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Animated, FlatList, Platform, Pressable, ScrollView, Text, TextInput, View, useWindowDimensions } from "react-native";
+import { Animated, FlatList, Platform, Pressable, ScrollView, Switch, Text, TextInput, View, useWindowDimensions } from "react-native";
 
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
@@ -1036,7 +1036,10 @@ export default function LibraryScreen() {
     selected: selectedCategory === "all",
     colors,
   });
-  const refineCount = (sortBy !== "forYou" ? 1 : 0) + (selectedAuthor !== "all" ? 1 : 0);
+  const refineCount =
+    (sortBy !== "forYou" ? 1 : 0) +
+    (selectedAuthor !== "all" ? 1 : 0) +
+    (CAN_FILTER_OFFLINE_LIBRARY && showOfflineOnly ? 1 : 0);
   // Cold-start offline must filter before the first render to avoid flashing
   // the full catalog for a frame while the effect below catches up.
   const shouldApplyOfflineFilter =
@@ -1580,49 +1583,12 @@ export default function LibraryScreen() {
               <Text style={{ color: colors.textMuted, fontSize: typography.caption }}>▾</Text>
             </Pressable>
 
-            {CAN_FILTER_OFFLINE_LIBRARY ? (
-              <Pressable
-                onPress={() => setShowOfflineOnly((value) => !value)}
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 8,
-                  borderRadius: radii.pill,
-                  backgroundColor: showOfflineOnly ? colors.accent : colors.surfaceMuted,
-                  paddingHorizontal: 14,
-                  paddingVertical: 9,
-                }}
-                accessibilityRole="button"
-                accessibilityLabel={
-                  showOfflineOnly
-                    ? "Show all books"
-                    : "Show downloaded books only"
-                }
-              >
-                <Ionicons
-                  name={showOfflineOnly ? "download" : "download-outline"}
-                  size={15}
-                  color={showOfflineOnly ? colors.text : colors.accent}
-                />
-                <Text
-                  style={{
-                    color: showOfflineOnly ? colors.text : colors.textMuted,
-                    fontSize: typography.control,
-                    fontWeight: "800",
-                  }}
-                >
-                  {isOfflineLibraryLoading
-                    ? "Downloaded"
-                    : `Downloaded (${offlineBookIds.size})`}
-                </Text>
-              </Pressable>
-            ) : null}
-
             {refineCount > 0 ? (
               <Pressable
                 onPress={() => {
                   setSortBy("forYou");
                   setSelectedAuthor("all");
+                  setShowOfflineOnly(false);
                   setMenuAnchor(null);
                 }}
                 hitSlop={10}
@@ -1895,6 +1861,90 @@ export default function LibraryScreen() {
                       </Pressable>
                     ))}
                   </ScrollView>
+                </View>
+              ) : null}
+
+              {CAN_FILTER_OFFLINE_LIBRARY ? (
+                <View
+                  style={{
+                    marginTop: 16,
+                    paddingTop: 12,
+                    borderTopWidth: 1,
+                    borderTopColor: colors.border,
+                    gap: 6,
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: colors.textMuted,
+                      fontSize: typography.caption,
+                      fontWeight: "800",
+                      paddingHorizontal: 6,
+                    }}
+                  >
+                    Offline
+                  </Text>
+
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 10,
+                      borderRadius: radii.sm,
+                      backgroundColor: showOfflineOnly ? colors.surfaceSoft : "transparent",
+                      paddingHorizontal: 10,
+                      paddingVertical: 8,
+                    }}
+                  >
+                    <Pressable
+                      onPress={() => setShowOfflineOnly((value) => !value)}
+                      accessibilityRole="button"
+                      accessibilityLabel="Toggle downloaded books only"
+                      style={{
+                        flex: 1,
+                        minWidth: 0,
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 8,
+                      }}
+                    >
+                      <Ionicons
+                        name="download-outline"
+                        size={16}
+                        color={showOfflineOnly ? colors.accent : colors.textMuted}
+                      />
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text
+                          style={{
+                            color: showOfflineOnly ? colors.accent : colors.text,
+                            fontSize: typography.bodySmall,
+                            fontWeight: showOfflineOnly ? "800" : "400",
+                          }}
+                        >
+                          Downloaded only
+                        </Text>
+                        <Text
+                          style={{ color: colors.textMuted, fontSize: typography.caption }}
+                          numberOfLines={1}
+                        >
+                          {isOfflineLibraryLoading
+                            ? "Checking this device…"
+                            : offlineBookIds.size === 1
+                              ? "1 book on this device"
+                              : `${offlineBookIds.size} books on this device`}
+                        </Text>
+                      </View>
+                    </Pressable>
+
+                    <Switch
+                      value={showOfflineOnly}
+                      onValueChange={setShowOfflineOnly}
+                      accessibilityLabel="Show downloaded books only"
+                      trackColor={{ false: colors.surfaceMuted, true: colors.accent }}
+                      thumbColor={colors.surface}
+                      ios_backgroundColor={colors.surfaceMuted}
+                    />
+                  </View>
                 </View>
               ) : null}
 
