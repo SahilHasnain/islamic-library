@@ -10,7 +10,6 @@ import {
   PanResponder,
   Platform,
   Pressable,
-  ScrollView,
   Text,
   TextInput,
   useWindowDimensions,
@@ -21,6 +20,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { BookCompletionModal } from "../../../../../components/book-completion-modal";
+import { TocSheet } from "../../../../../components/toc-sheet";
 import { getReaderColors } from "../../../../../constants/theme";
 import { ZoomableReaderImage } from "../../../../../components/zoomable-reader-image";
 import { useAppTheme } from "../../../../../hooks/useAppTheme";
@@ -30,7 +30,7 @@ import { useReadingProgress } from "../../../../../hooks/useReadingProgress";
 import { useRemoteBookData } from "../../../../../hooks/useRemoteBookData";
 import { useResolvedManifestPageAsset } from "../../../../../hooks/useResolvedManifestPageAsset";
 import { prefetchManifestPages } from "../../../../../lib/reader-prefetch";
-import type { PublicBookTocEntry } from "../../../../../data/types";
+import { getOrderedTocEntries, getTocEntryPage } from "../../../../../lib/toc";
 
 const BOOK_COMPLETION_FINAL_PAGE_WINDOW = 3;
 const BOOK_COMPLETION_FINAL_PAGE_MS = 120000;
@@ -79,29 +79,6 @@ function getPrintedPageStartPage(value?: number) {
   return typeof value === "number" && Number.isFinite(value) && value > 1
     ? Math.floor(value)
     : undefined;
-}
-
-function getOrderedTocEntries(entries: PublicBookTocEntry[]) {
-  return [...entries]
-    .filter((entry) => entry.title.trim())
-    .sort((left, right) => (left.renderedPage ?? Number.MAX_SAFE_INTEGER) - (right.renderedPage ?? Number.MAX_SAFE_INTEGER));
-}
-
-function getTocEntryPage(entry: PublicBookTocEntry) {
-  return Math.max(1, Math.floor(entry.renderedPage || entry.printedPage || 1));
-}
-
-function toTitleCase(value: string) {
-  return value
-    .split(/(\s+|-)/)
-    .map((part) => {
-      if (!part || /^\s+$/.test(part) || part === "-") {
-        return part;
-      }
-
-      return part.charAt(0).toUpperCase() + part.slice(1).toLowerCase();
-    })
-    .join("");
 }
 
 function ReaderPageSurface({
@@ -251,9 +228,6 @@ export default function ReaderScreen() {
   const [showBookCompletionModal, setShowBookCompletionModal] = useState(false);
   const flatListRef = useRef<FlatList<number>>(null);
   const progressTrackRef = useRef<View>(null);
-  const tocScrollRef = useRef<ScrollView>(null);
-  const activeTocIndexRef = useRef(0);
-  const tocRowYOffsetsRef = useRef<number[]>([]);
   const [progressTrackWidth, setProgressTrackWidth] = useState(0);
   const [brightnessTrackWidth, setBrightnessTrackWidth] = useState(0);
   const originalBrightnessRef = useRef<number | null>(null);
@@ -537,22 +511,6 @@ export default function ReaderScreen() {
 
     return () => backHandler.remove();
   }, [handleKeepReadingBook, router, showBookCompletionModal]);
-
-  useEffect(() => {
-    if (!isTocVisible || tocEntries.length === 0) {
-      return;
-    }
-
-    const scrollHandle = setTimeout(() => {
-      const targetOffset = tocRowYOffsetsRef.current[activeTocIndexRef.current] ?? 0;
-      tocScrollRef.current?.scrollTo({
-        y: Math.max(0, targetOffset - 8),
-        animated: false,
-      });
-    }, 120);
-
-    return () => clearTimeout(scrollHandle);
-  }, [isTocVisible, tocEntries.length]);
 
   const moveToPage = useCallback(
     (nextPage: number, animated = true) => {
@@ -1355,136 +1313,16 @@ export default function ReaderScreen() {
         </Pressable>
       </Modal>
 
-      <Modal
+      <TocSheet
         visible={isTocVisible}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setIsTocVisible(false)}
-      >
-        <Pressable
-          onPress={() => setIsTocVisible(false)}
-          style={{ flex: 1, backgroundColor: appColors.scrim, justifyContent: "flex-end" }}
-        >
-          <Pressable
-            onPress={() => {}}
-            style={{
-              maxHeight: "68%",
-              borderTopLeftRadius: 28,
-              borderTopRightRadius: 28,
-              backgroundColor: colors.panel,
-              paddingHorizontal: 20,
-              paddingTop: 12,
-              paddingBottom: 28,
-            }}
-          >
-            <View style={{ width: 36, height: 4, borderRadius: 2, alignSelf: "center", backgroundColor: colors.overlayLight }} />
-
-            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 16 }}>
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={{ color: colors.panelText, fontSize: 21, fontWeight: "800" }}>
-                  Table of Contents
-                </Text>
-                <Text style={{ color: appColors.textMuted, fontSize: 13, marginTop: 3 }} numberOfLines={1}>
-                  {tocEntries.length ? `${tocEntries.length} entries · tap to jump` : bookTitle}
-                </Text>
-              </View>
-              <Pressable
-                onPress={() => setIsTocVisible(false)}
-                hitSlop={8}
-                style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1, padding: 6 })}
-              >
-                <Ionicons name="close" size={23} color={colors.panelText} />
-              </Pressable>
-            </View>
-
-            {tocEntries.length ? (
-              <ScrollView
-                ref={tocScrollRef}
-                showsVerticalScrollIndicator={false}
-                contentContainerStyle={{ paddingTop: 14, paddingBottom: 8 }}
-              >
-                {tocEntries.map((entry, index) => {
-                  const entryPage = getTocEntryPage(entry);
-                  const hasPage = typeof entry.printedPage === "number" || typeof entry.renderedPage === "number";
-                  const isActive = entryPage <= currentPage && (!tocEntries[index + 1] || getTocEntryPage(tocEntries[index + 1]) > currentPage);
-
-                  if (isActive) {
-                    activeTocIndexRef.current = index;
-                  }
-
-                  return (
-                    <Pressable
-                      key={`${entry.title}-${index}`}
-                      onPress={() => {
-                        moveToPage(entryPage);
-                        setIsTocVisible(false);
-                      }}
-                      onLayout={(event) => {
-                        tocRowYOffsetsRef.current[index] = event.nativeEvent.layout.y;
-                      }}
-                      style={({ pressed }) => ({
-                        flexDirection: "row",
-                        alignItems: "flex-start",
-                        flexWrap: "nowrap",
-                        paddingVertical: 12,
-                        paddingLeft: 4,
-                        paddingRight: 6,
-                        opacity: pressed ? 0.55 : 1,
-                      })}
-                    >
-                      <View
-                        style={{
-                          width: 3,
-                          height: 16,
-                          borderRadius: 2,
-                          marginTop: 3,
-                          marginRight: 10,
-                          backgroundColor: isActive ? colors.accent : "transparent",
-                        }}
-                      />
-                      <View style={{ flex: 1, minWidth: 0 }}>
-                        <Text
-                          style={{
-                            color: isActive ? colors.accent : colors.panelText,
-                            fontSize: 14,
-                            fontWeight: "500",
-                            lineHeight: 21,
-                            textTransform: "capitalize",
-                          }}
-                        >
-                          {toTitleCase(entry.title)}
-                        </Text>
-                      </View>
-                      <View style={{ width: 50, paddingTop: 4, alignItems: "flex-end" }}>
-                        <Text
-                          style={{
-                            color: isActive ? colors.accent : appColors.textMuted,
-                            fontSize: 11.5,
-                            fontWeight: "500",
-                            textAlign: "right",
-                          }}
-                          numberOfLines={1}
-                        >
-                          {hasPage ? `p. ${entryPage}` : "—"}
-                        </Text>
-                      </View>
-                    </Pressable>
-                  );
-                })}
-              </ScrollView>
-            ) : (
-              <View style={{ marginTop: 16, borderTopWidth: 1, borderTopColor: outlineColor, paddingTop: 18, gap: 8 }}>
-                <Text style={{ color: colors.panelText, fontSize: 16, fontWeight: "800" }}>
-                  TOC not available
-                </Text>
-                <Text style={{ color: appColors.textMuted, fontSize: 14, lineHeight: 20 }}>
-                  This book does not have table of contents metadata yet. Use Go to jump to a known page.
-                </Text>
-              </View>
-            )}
-          </Pressable>
-        </Pressable>
-      </Modal>
+        onClose={() => setIsTocVisible(false)}
+        entries={tocEntries}
+        currentPage={currentPage}
+        onSelectEntry={(entryPage) => {
+          moveToPage(entryPage);
+          setIsTocVisible(false);
+        }}
+      />
 
       <BookCompletionModal
         visible={showBookCompletionModal}

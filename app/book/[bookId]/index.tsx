@@ -1,13 +1,15 @@
 import { Image } from "expo-image";
 import { Link, Stack, useLocalSearchParams, useRouter, type Href } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Modal, Platform, Pressable, ScrollView, Text, View, useWindowDimensions } from "react-native";
+import { Alert, Platform, Pressable, ScrollView, Text, View, useWindowDimensions } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Ionicons } from "@expo/vector-icons";
 
+import { TocSheet } from "../../../components/toc-sheet";
 import { ErrorCard } from "../../../components/ui";
-import type { PublicBookTocEntry, PublicCatalogBook } from "../../../data/types";
+import { serifFont } from "../../../constants/theme";
+import type { PublicCatalogBook } from "../../../data/types";
 import { useAppTheme } from "../../../hooks/useAppTheme";
 import { useBookCompletions } from "../../../hooks/useBookCompletions";
 import { useNetworkStatus } from "../../../hooks/useNetworkStatus";
@@ -19,6 +21,7 @@ import {
   loadLibraryLanguagePreference,
   type LibraryLanguagePreference,
 } from "../../../lib/library-language-preference";
+import { getOrderedTocEntries } from "../../../lib/toc";
 
 const IS_WEB = Platform.OS === "web";
 
@@ -66,29 +69,6 @@ function getRelatedBookScore(book: PublicCatalogBook, currentBook?: PublicCatalo
   const currentTags = new Set(currentBook.tags ?? []);
   score += (book.tags ?? []).filter((tag) => currentTags.has(tag)).length * 12;
   return score;
-}
-
-function getOrderedTocEntries(entries: PublicBookTocEntry[]) {
-  return [...entries]
-    .filter((entry) => entry.title.trim())
-    .sort((left, right) => (left.renderedPage ?? Number.MAX_SAFE_INTEGER) - (right.renderedPage ?? Number.MAX_SAFE_INTEGER));
-}
-
-function getTocEntryPage(entry: PublicBookTocEntry) {
-  return Math.max(1, Math.floor(entry.renderedPage || entry.printedPage || 1));
-}
-
-function toTitleCase(value: string) {
-  return value
-    .split(/(\s+|-)/)
-    .map((part) => {
-      if (!part || /^\s+$/.test(part) || part === "-") {
-        return part;
-      }
-
-      return part.charAt(0).toUpperCase() + part.slice(1).toLowerCase();
-    })
-    .join("");
 }
 
 function getSelectableChipColors({
@@ -1114,53 +1094,57 @@ export default function BookHomeScreen() {
           ) : null}
 
           {/* Book Structure - TOC */}
-          <View style={{ backgroundColor: colors.surface, borderRadius: 24, padding: 18, gap: 14 }}>
-            {/* Header */}
+          <View style={{ backgroundColor: colors.surface, borderRadius: 24, padding: 18, gap: 12 }}>
             <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Open table of contents"
               onPress={() => {
                 if (tocEntries.length > 0) {
                   setIsTocSheetVisible(true);
                 }
               }}
               disabled={tocEntries.length === 0}
-              style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}
+              style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1, gap: 6 })}
             >
-              <View style={{ gap: 2 }}>
-                <Text
-                  style={{
-                    color: colors.accent,
-                    fontSize: 12,
-                    fontWeight: "700",
-                    textTransform: "uppercase",
-                    letterSpacing: 0.4,
-                  }}
-                >
-                  Book Structure
+              <Text
+                style={{
+                  color: colors.accentStrong,
+                  fontSize: 10,
+                  fontWeight: "700",
+                  textTransform: "uppercase",
+                  letterSpacing: 2,
+                }}
+              >
+                Book Structure
+              </Text>
+              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+                <Text style={{ color: colors.text, fontFamily: serifFont, fontSize: 24, fontWeight: "600" }}>
+                  Table of Contents
                 </Text>
-                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-                  <Text style={{ color: colors.text, fontSize: 20, fontWeight: "800" }}>
-                    Table of Contents
-                  </Text>
-                  {tocEntries.length > 0 ? (
-                    <View
-                      style={{
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: 6,
-                        borderRadius: 999,
-                        backgroundColor: colors.surfaceMuted,
-                        paddingHorizontal: 12,
-                        paddingVertical: 6,
-                      }}
-                    >
-                      <Text style={{ color: colors.text, fontSize: 12, fontWeight: "800" }}>
-                        {tocEntries.length}
-                      </Text>
-                      <Ionicons name="chevron-forward" size={14} color={colors.textMuted} />
-                    </View>
-                  ) : null}
-                </View>
+                {tocEntries.length > 0 ? (
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 6,
+                      borderRadius: 999,
+                      backgroundColor: colors.surfaceMuted,
+                      paddingHorizontal: 12,
+                      paddingVertical: 6,
+                    }}
+                  >
+                    <Text style={{ color: colors.text, fontSize: 12, fontWeight: "800" }}>
+                      {tocEntries.length}
+                    </Text>
+                    <Ionicons name="chevron-forward" size={14} color={colors.textMuted} />
+                  </View>
+                ) : null}
               </View>
+              {tocEntries.length > 0 ? (
+                <Text style={{ color: colors.textMuted, fontSize: 13, lineHeight: 20 }}>
+                  Browse {tocEntries.length} {tocEntries.length === 1 ? "topic" : "topics"} and jump straight to any page.
+                </Text>
+              ) : null}
             </Pressable>
 
             {tocEntries.length === 0 ? (
@@ -1188,110 +1172,18 @@ export default function BookHomeScreen() {
           </View>
         ) : null}
 
-        <Modal
+        <TocSheet
           visible={isTocSheetVisible}
-          transparent
-          animationType="slide"
-          onRequestClose={() => setIsTocSheetVisible(false)}
-        >
-          <Pressable
-            onPress={() => setIsTocSheetVisible(false)}
-            style={{ flex: 1, backgroundColor: colors.scrim, justifyContent: "flex-end" }}
-          >
-            <Pressable
-              onPress={() => {}}
-              style={{
-                maxHeight: "68%",
-                borderTopLeftRadius: 28,
-                borderTopRightRadius: 28,
-                backgroundColor: colors.surface,
-                paddingHorizontal: 20,
-                paddingTop: 12,
-                paddingBottom: 28,
-              }}
-            >
-              <View style={{ width: 36, height: 4, borderRadius: 2, alignSelf: "center", backgroundColor: colors.surfaceMuted }} />
-
-              <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 16 }}>
-                <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={{ color: colors.text, fontSize: 21, fontWeight: "800" }}>
-                    Table of Contents
-                  </Text>
-                  <Text style={{ color: colors.textMuted, fontSize: 13, marginTop: 3 }} numberOfLines={1}>
-                    {tocEntries.length ? `${tocEntries.length} entries · tap to jump` : displayTitle}
-                  </Text>
-                </View>
-                <Pressable
-                  onPress={() => setIsTocSheetVisible(false)}
-                  hitSlop={8}
-                  style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1, padding: 6 })}
-                >
-                  <Ionicons name="close" size={23} color={colors.text} />
-                </Pressable>
-              </View>
-
-              {tocEntries.length ? (
-                <ScrollView
-                  showsVerticalScrollIndicator={false}
-                  contentContainerStyle={{ paddingTop: 14, paddingBottom: 8 }}
-                >
-                  {tocEntries.map((entry, index) => {
-                    const entryPage = getTocEntryPage(entry);
-                    const hasPage = typeof entry.printedPage === "number" || typeof entry.renderedPage === "number";
-
-                    return (
-                      <Pressable
-                        key={`${entry.title}-${index}`}
-                        onPress={() => {
-                          router.push(
-                            `/reader/${readingBookId}/${resolvedLanguageId}/${resolvedVolumeId}/${entryPage}` as Href,
-                          );
-                          setIsTocSheetVisible(false);
-                        }}
-                        style={({ pressed }) => ({
-                          flexDirection: "row",
-                          alignItems: "flex-start",
-                          flexWrap: "nowrap",
-                          paddingVertical: 12,
-                          paddingLeft: 4,
-                          paddingRight: 6,
-                          opacity: pressed ? 0.55 : 1,
-                        })}
-                      >
-                        <View style={{ flex: 1, minWidth: 0 }}>
-                          <Text
-                            style={{
-                              color: colors.text,
-                              fontSize: 14,
-                              fontWeight: "500",
-                              lineHeight: 21,
-                              textTransform: "capitalize",
-                            }}
-                          >
-                            {toTitleCase(entry.title)}
-                          </Text>
-                        </View>
-                        <View style={{ width: 50, paddingTop: 4, alignItems: "flex-end" }}>
-                          <Text
-                            style={{
-                              color: colors.textMuted,
-                              fontSize: 11.5,
-                              fontWeight: "500",
-                              textAlign: "right",
-                            }}
-                            numberOfLines={1}
-                          >
-                            {hasPage ? `p. ${entryPage}` : "—"}
-                          </Text>
-                        </View>
-                      </Pressable>
-                    );
-                  })}
-                </ScrollView>
-              ) : null}
-            </Pressable>
-          </Pressable>
-        </Modal>
+          onClose={() => setIsTocSheetVisible(false)}
+          entries={tocEntries}
+          emptyMessage="TOC is not available for this book yet. You can still start reading or jump to any page in the reader."
+          onSelectEntry={(entryPage) => {
+            router.push(
+              `/reader/${readingBookId}/${resolvedLanguageId}/${resolvedVolumeId}/${entryPage}` as Href,
+            );
+            setIsTocSheetVisible(false);
+          }}
+        />
       </SafeAreaView>
     </>
   );

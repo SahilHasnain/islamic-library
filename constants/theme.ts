@@ -1,3 +1,11 @@
+import { Platform } from "react-native";
+
+export const serifFont = Platform.select({
+  ios: "Georgia",
+  android: "serif",
+  web: "Georgia, 'Times New Roman', serif",
+});
+
 export const appThemes = {
   light: {
     background: "#F7F1E3",
@@ -32,6 +40,10 @@ export const appThemes = {
     overlayLight: "rgba(255, 249, 234, 0.16)",
     overlayMuted: "rgba(255, 249, 234, 0.12)",
     success: "#5B9A71",
+    tocSheet: "#FFFFFF",
+    tocItem: "#F6C868",
+    tocItemActive: "#EAB04A",
+    tocItemAccent: "#9F7A2F",
   },
   dark: {
     background: "#101815",
@@ -66,6 +78,10 @@ export const appThemes = {
     overlayLight: "rgba(219, 228, 223, 0.12)",
     overlayMuted: "rgba(219, 228, 223, 0.08)",
     success: "#6FBE8E",
+    tocSheet: "#101815",
+    tocItem: "#3B2D13",
+    tocItemActive: "#55411B",
+    tocItemAccent: "#D9A441",
   },
 } as const;
 

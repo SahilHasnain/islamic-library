@@ -161,6 +161,7 @@ export type PublicBookSection = {
 
 export type PublicBookTocEntry = {
   title: string;
+  subtitle?: string;
   printedPage?: number | null;
   renderedPage?: number | null;
   level?: number;
